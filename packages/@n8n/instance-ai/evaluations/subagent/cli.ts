@@ -9,8 +9,8 @@
 //   pnpm eval:subagent --dataset my-dataset --experiment my-exp --verbose
 // ---------------------------------------------------------------------------
 
-import { evaluate } from 'langsmith/evaluation';
 import { Client } from 'langsmith/client';
+import { evaluate } from 'langsmith/evaluation';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
 
@@ -337,8 +337,10 @@ async function main(): Promise<void> {
 	if (!existsSync(nodesJsonPath)) {
 		console.error(
 			'Error: evaluations/nodes.json not found. Node search will return empty results.\n' +
-				'Generate it from a running n8n instance:\n' +
-				'  curl http://localhost:5678/rest/node-types > packages/@n8n/instance-ai/evaluations/nodes.json',
+				'Generate it from a running n8n instance (requires auth):\n' +
+				'  1. curl -c cookies.txt -X POST http://localhost:5678/rest/login -H "Content-Type: application/json" -d \'{"email":"...","password":"..."}\'\n' +
+				'  2. curl -b cookies.txt http://localhost:5678/types/nodes.json > packages/@n8n/instance-ai/evaluations/nodes.json\n' +
+				'  3. rm cookies.txt',
 		);
 		process.exit(1);
 	}

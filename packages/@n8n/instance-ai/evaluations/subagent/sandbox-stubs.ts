@@ -11,14 +11,14 @@ import { createTool } from '@mastra/core/tools';
 import { layoutWorkflowJSON } from '@n8n/workflow-sdk';
 import { z } from 'zod';
 
-import type { InstanceAiContext } from '../../src/types';
-import { parseAndValidate, partitionWarnings } from '../../src/workflow-builder';
-import { extractWorkflowCode } from '../../src/workflow-builder/extract-code';
-import { ensureWebhookIds } from '../../src/tools/workflows/submit-workflow.tool';
 import {
 	buildCredentialMap,
 	resolveCredentials,
 } from '../../src/tools/workflows/resolve-credentials';
+import { ensureWebhookIds } from '../../src/tools/workflows/submit-workflow.tool';
+import type { InstanceAiContext } from '../../src/types';
+import { parseAndValidate, partitionWarnings } from '../../src/workflow-builder';
+import { extractWorkflowCode } from '../../src/workflow-builder/extract-code';
 
 // ---------------------------------------------------------------------------
 // In-memory filesystem
@@ -53,6 +53,8 @@ export class MemoryFs {
 // Sandbox tool stubs
 // ---------------------------------------------------------------------------
 
+// Stub tool execute methods implement async interfaces but don't need await
+/* eslint-disable @typescript-eslint/require-await */
 export function createSandboxStubs(
 	fs: MemoryFs,
 	context: InstanceAiContext,
@@ -126,6 +128,7 @@ export function createSandboxStubs(
 		'submit-workflow': createSubmitWorkflowStub(fs, context),
 	};
 }
+/* eslint-enable @typescript-eslint/require-await */
 
 // ---------------------------------------------------------------------------
 // submit-workflow stub
