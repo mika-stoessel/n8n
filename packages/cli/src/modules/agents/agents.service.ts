@@ -18,6 +18,7 @@ import {
 import { Container, Service } from '@n8n/di';
 import { In } from '@n8n/typeorm';
 import { OperationalError, UserError } from 'n8n-workflow';
+
 import { ActiveExecutions } from '@/active-executions';
 import { resolveBuiltinNodeDefinitionDirs } from '@/modules/instance-ai/node-definition-resolver';
 import { CredentialsService } from '@/credentials/credentials.service';
@@ -36,6 +37,7 @@ import type {
 } from './json-config/agent-json-config';
 import { AgentJsonConfigSchema } from './json-config/agent-json-config';
 import { AgentSecureRuntime } from './runtime/agent-secure-runtime';
+import { AgentsToolsService } from './agents-tools.service';
 import { AgentsCredentialProvider } from './adapters/agents-credential-provider';
 import { Agent } from './entities/agent.entity';
 import {
@@ -95,6 +97,7 @@ export class AgentsService {
 		private readonly n8nCheckpointStorage: N8NCheckpointStorage,
 		private readonly secureRuntime: AgentSecureRuntime,
 		private readonly ephemeralNodeExecutor: EphemeralNodeExecutor,
+		private readonly agentsToolsService: AgentsToolsService,
 		private readonly n8nMemory: N8nMemory,
 	) {}
 
@@ -264,7 +267,12 @@ export class AgentsService {
 	 * Workflow and node tools are resolved earlier via `makeToolResolver()` inside
 	 * `fromSchema()`, so this method only handles host-side singletons.
 	 */
-	private async injectRuntimeDependencies(agent: agents.Agent, agentId: string): Promise<void> {
+	private async injectRuntimeDependencies(
+		agent: agents.Agent,
+		agentId: string,
+		projectId: string,
+		credentialProvider: CredentialProvider,
+	): Promise<void> {
 		// Inject the rich_interaction tool for ad-hoc UI in chat integrations.
 		try {
 			const { createRichInteractionTool } = await import('./integrations/rich-interaction-tool');
@@ -276,9 +284,32 @@ export class AgentsService {
 			});
 		}
 
+		await this.attachNodeToolChain(agent, credentialProvider, agentId, projectId);
+
 		// Inject checkpoint storage
 		if (!agent.hasCheckpointStorage()) {
 			agent.checkpoint(this.n8nCheckpointStorage);
+		}
+	}
+
+	/**
+	 * Attaches tool chain to an agent instance, which enables it to discover and execute
+	 * n8n nodes as tools.
+	 */
+	private async attachNodeToolChain(
+		agent: agents.Agent,
+		credentialProvider: CredentialProvider,
+		agentId: string,
+		projectId: string,
+	) {
+		try {
+			await this.agentsToolsService.initialize();
+			agent.tool(this.agentsToolsService.getTools(credentialProvider, projectId));
+		} catch (toolError) {
+			this.logger.warn('Failed to inject node-discovery tools', {
+				agentId,
+				error: toolError instanceof Error ? toolError.message : String(toolError),
+			});
 		}
 	}
 
@@ -744,7 +775,12 @@ export class AgentsService {
 			memoryFactory: this.getMemoryFactory(),
 		});
 
-		await this.injectRuntimeDependencies(reconstructed, agentEntity.id);
+		await this.injectRuntimeDependencies(
+			reconstructed,
+			agentEntity.id,
+			agentEntity.projectId,
+			credentialProvider,
+		);
 
 		return reconstructed;
 	}
