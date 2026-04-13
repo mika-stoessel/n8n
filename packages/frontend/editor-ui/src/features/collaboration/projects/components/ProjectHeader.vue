@@ -20,12 +20,14 @@ import type { IUser } from 'n8n-workflow';
 import { type IconOrEmoji, isIconOrEmoji } from '@n8n/design-system/components/N8nIconPicker/types';
 import { useUIStore } from '@/app/stores/ui.store';
 import { PROJECT_DATA_TABLES } from '@/features/core/dataTable/constants';
+import { NEW_AGENT_VIEW } from '@/features/agents/constants';
 import ReadyToRunButton from '@/features/workflows/readyToRun/components/ReadyToRunButton.vue';
 
 import { N8nButton, N8nHeading, N8nText, N8nTooltip } from '@n8n/design-system';
 import { VARIABLE_MODAL_KEY } from '@/features/settings/environments.ee/environments.constants';
 import { useTelemetry } from '@/app/composables/useTelemetry';
 import { useUsersStore } from '@/features/settings/users/users.store';
+
 const route = useRoute();
 const router = useRouter();
 const i18n = useI18n();
@@ -133,6 +135,7 @@ const ACTION_TYPES = {
 	FOLDER: 'folder',
 	DATA_TABLE: 'dataTable',
 	VARIABLE: 'variable',
+	AGENT: 'agent',
 } as const;
 type ActionTypes = (typeof ACTION_TYPES)[keyof typeof ACTION_TYPES];
 
@@ -176,7 +179,19 @@ const createVariableButton = computed(() => ({
 		(!projectVariablePermissions.value.create && !globalVariablesPermissions.value.create),
 }));
 
-const selectedMainButtonType = computed(() => props.mainButton ?? ACTION_TYPES.WORKFLOW);
+const createAgentButton = computed(() => ({
+	value: ACTION_TYPES.AGENT,
+	label: 'New Agent',
+	size: 'mini' as const,
+	disabled: sourceControlStore.preferences.branchReadOnly,
+}));
+
+const selectedMainButtonType = computed(() => {
+	if (props.mainButton === ACTION_TYPES.AGENT && !settingsStore.isModuleActive('agents')) {
+		return ACTION_TYPES.WORKFLOW;
+	}
+	return props.mainButton ?? ACTION_TYPES.WORKFLOW;
+});
 
 const mainButtonConfig = computed(() => {
 	switch (selectedMainButtonType.value) {
@@ -186,6 +201,8 @@ const mainButtonConfig = computed(() => {
 			return createDataTableButton.value;
 		case ACTION_TYPES.VARIABLE:
 			return createVariableButton.value;
+		case ACTION_TYPES.AGENT:
+			return createAgentButton.value;
 		case ACTION_TYPES.WORKFLOW:
 		default:
 			return createWorkflowButton.value;
@@ -251,6 +268,17 @@ const menu = computed(() => {
 			disabled:
 				sourceControlStore.preferences.branchReadOnly ||
 				!getResourcePermissions(homeProject.value?.scopes)?.dataTable?.create,
+		});
+	}
+
+	if (
+		settingsStore.isModuleActive('agents') &&
+		selectedMainButtonType.value !== ACTION_TYPES.AGENT
+	) {
+		items.push({
+			value: ACTION_TYPES.AGENT,
+			label: 'New Agent',
+			disabled: sourceControlStore.preferences.branchReadOnly,
 		});
 	}
 
@@ -329,6 +357,9 @@ const actions: Record<ActionTypes, (projectId: string) => void> = {
 	[ACTION_TYPES.VARIABLE]: () => {
 		uiStore.openModalWithData({ name: VARIABLE_MODAL_KEY, data: { mode: 'new' } });
 		telemetry.track('User clicked header add variable button');
+	},
+	[ACTION_TYPES.AGENT]: () => {
+		void router.push({ name: NEW_AGENT_VIEW });
 	},
 } as const;
 
