@@ -850,7 +850,7 @@ export const useInstanceAiStore = defineStore('instanceAi', () => {
 		},
 		answers?: InstanceAiConfirmResponse['answers'],
 		resourceDecision?: string,
-	): Promise<boolean> {
+	): Promise<boolean | 'expired'> {
 		try {
 			await postConfirmation(
 				rootStore.restApiContext,
@@ -866,7 +866,12 @@ export const useInstanceAiStore = defineStore('instanceAi', () => {
 				resourceDecision,
 			);
 			return true;
-		} catch {
+		} catch (error) {
+			if (error instanceof ResponseError && error.httpStatusCode === 404) {
+				// The run was already swept/cancelled — signal callers so they can
+				// show a deferred/dismissed state instead of getting stuck.
+				return 'expired';
+			}
 			toast.showError(new Error('Failed to send confirmation. Try again.'), 'Confirmation failed');
 			return false;
 		}
