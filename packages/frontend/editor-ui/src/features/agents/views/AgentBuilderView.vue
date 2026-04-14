@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useDebounceFn } from '@vueuse/core';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { N8nActionDropdown, N8nIcon, N8nText } from '@n8n/design-system';
 import type { IconOrEmoji } from '@n8n/design-system';
 import { useI18n } from '@n8n/i18n';
 import { useRootStore } from '@n8n/stores/useRootStore';
 import { useProjectsStore } from '@/features/collaboration/projects/projects.store';
 import { useTelemetry } from '@/app/composables/useTelemetry';
-import { getAgent, updateAgent, deleteAgent } from '../composables/useAgentApi';
+import { useMessage } from '@/app/composables/useMessage';
+import { useToast } from '@/app/composables/useToast';
+import { MODAL_CONFIRM, MODAL_CANCEL, DEBOUNCE_TIME, getDebounceTime } from '@/app/constants';
+import { deepCopy } from 'n8n-workflow';
+import { getAgent, updateAgent, deleteAgent, publishAgent } from '../composables/useAgentApi';
 import type { AgentResource, AgentJsonConfig } from '../types';
 import { AGENTS_LIST_VIEW } from '../constants';
 import { useAgentConfig } from '../composables/useAgentConfig';
-import { useMessage } from '@/app/composables/useMessage';
-import { MODAL_CONFIRM } from '@/app/constants';
-import { deepCopy } from 'n8n-workflow';
 import { agentsEventBus } from '../agents.eventBus';
 import AgentChatPanel from '../components/AgentChatPanel.vue';
 import AgentHomeContent from '../components/AgentHomeContent.vue';
@@ -26,6 +28,7 @@ const rootStore = useRootStore();
 const projectsStore = useProjectsStore();
 const telemetry = useTelemetry();
 const message = useMessage();
+const { showMessage } = useToast();
 
 const projectId = computed(
 	() => (route.params.projectId as string) ?? projectsStore.personalProject?.id ?? '',
@@ -40,23 +43,17 @@ const agentDescription = ref<string | null>(null);
 const agentIcon = ref<IconOrEmoji>({ type: 'icon', value: 'robot' });
 const agent = ref<AgentResource | null>(null);
 const updatedAt = ref<string>('');
-
 const initialPrompt = ref<string | undefined>(undefined);
 
 // Config
 const { config, fetchConfig, updateConfig } = useAgentConfig();
 const localConfig = ref<AgentJsonConfig | null>(null);
 
-const originalConfigJson = ref('');
-const isDirty = ref(false);
-
 watch(
 	config,
 	(c) => {
 		if (c) {
 			localConfig.value = deepCopy(c);
-			originalConfigJson.value = JSON.stringify(c);
-			isDirty.value = false;
 		}
 	},
 	{ immediate: true },
@@ -99,31 +96,25 @@ function startChat(msg: string) {
 	telemetry.track('User started agent chat', { agent_id: agentId.value });
 }
 
+const debouncedSave = useDebounceFn(async () => {
+	if (!localConfig.value) return;
+	const result = await updateConfig(projectId.value, agentId.value, localConfig.value);
+	// Keep agent.versionId in sync so hasUnpublishedChanges stays accurate
+	if (agent.value && result.versionId !== undefined) {
+		agent.value = { ...agent.value, versionId: result.versionId };
+	}
+	showMessage({ title: locale.baseText('agents.builder.toast.saved'), type: 'success' });
+	telemetry.track('User saved agent settings', { agent_id: agentId.value });
+}, getDebounceTime(DEBOUNCE_TIME.API.AUTOSAVE));
+
 function onConfigFieldUpdate(updates: Partial<AgentJsonConfig>) {
 	if (!localConfig.value) return;
 	Object.assign(localConfig.value, updates);
-	isDirty.value = JSON.stringify(localConfig.value) !== originalConfigJson.value;
-}
-
-async function saveConfig() {
-	if (!localConfig.value) return;
-	await updateConfig(projectId.value, agentId.value, localConfig.value);
-	originalConfigJson.value = JSON.stringify(localConfig.value);
-	isDirty.value = false;
-	telemetry.track('User saved agent settings', { agent_id: agentId.value });
-}
-
-function cancelConfig() {
-	if (config.value) {
-		localConfig.value = deepCopy(config.value);
-		isDirty.value = false;
-		telemetry.track('User cancelled agent settings', { agent_id: agentId.value });
-	}
+	void debouncedSave();
 }
 
 async function onConfigUpdated() {
 	await Promise.all([fetchAgent(), fetchConfig(projectId.value, agentId.value)]);
-	isDirty.value = false;
 }
 
 const headerActions = [{ id: 'delete', label: 'Delete agent' }];
@@ -137,9 +128,52 @@ async function onHeaderAction(action: string) {
 		);
 		if (confirmed !== MODAL_CONFIRM) return;
 		await deleteAgent(rootStore.restApiContext, projectId.value, agentId.value);
+		agent.value = null; // prevent unpublished-changes guard from firing after delete
 		void router.push({ name: AGENTS_LIST_VIEW, params: { projectId: projectId.value } });
 	}
 }
+
+function onPublished(updated: AgentResource) {
+	agent.value = updated;
+}
+
+function onUnpublished(updated: AgentResource) {
+	agent.value = updated;
+}
+
+const hasUnpublishedChanges = computed(
+	() => !!agent.value?.publishedVersion && agent.value.versionId !== agent.value.activeVersionId,
+);
+
+onBeforeRouteLeave(async (_to, _from, next) => {
+	if (!hasUnpublishedChanges.value) {
+		next();
+		return;
+	}
+
+	const response = await message.confirm(
+		locale.baseText('agents.builder.unsavedPublish.modal.description'),
+		locale.baseText('agents.builder.unsavedPublish.modal.title'),
+		{
+			confirmButtonText: locale.baseText('agents.builder.unsavedPublish.modal.button.publish'),
+			cancelButtonText: locale.baseText('agents.builder.unsavedPublish.modal.button.leave'),
+			showClose: true,
+			type: 'warning',
+		},
+	);
+
+	if (response === MODAL_CONFIRM) {
+		try {
+			await publishAgent(rootStore.restApiContext, projectId.value, agentId.value);
+		} catch {
+			return; // publish failed — stay on page
+		}
+		next();
+	} else if (response === MODAL_CANCEL) {
+		next();
+	}
+	// MODAL_CLOSE (X / Escape) → don't call next(), stay on page
+});
 
 async function initialize() {
 	agent.value = null;
@@ -147,8 +181,6 @@ async function initialize() {
 	agentIcon.value = { type: 'icon', value: 'robot' };
 	initialPrompt.value = undefined;
 	localConfig.value = null;
-	originalConfigJson.value = '';
-	isDirty.value = false;
 
 	await fetchAgent();
 	await fetchConfig(projectId.value, agentId.value);
@@ -228,10 +260,12 @@ watch(agentId, initialize, { immediate: true });
 			:config="localConfig"
 			:agent-tools="agent?.tools ?? {}"
 			:updated-at="updatedAt"
-			:is-dirty="isDirty"
+			:agent="agent"
+			:project-id="projectId"
+			:agent-id="agentId"
 			@update:config="onConfigFieldUpdate"
-			@save="saveConfig"
-			@cancel="cancelConfig"
+			@published="onPublished"
+			@unpublished="onUnpublished"
 		/>
 	</div>
 </template>

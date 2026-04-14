@@ -197,6 +197,24 @@ export class AgentsController {
 		return { success: true };
 	}
 
+	@Post('/:agentId/publish')
+	async publish(
+		req: AuthenticatedRequest<{ projectId: string }>,
+		_res: Response,
+		@Param('agentId') agentId: string,
+	) {
+		return await this.agentsService.publishAgent(agentId, req.params.projectId, req.user.id);
+	}
+
+	@Post('/:agentId/unpublish')
+	async unpublish(
+		req: AuthenticatedRequest<{ projectId: string }>,
+		_res: Response,
+		@Param('agentId') agentId: string,
+	) {
+		return await this.agentsService.unpublishAgent(agentId, req.params.projectId);
+	}
+
 	@Post('/:agentId/chat', { usesTemplates: true })
 	async chat(
 		req: AuthenticatedRequest<{ projectId: string }>,

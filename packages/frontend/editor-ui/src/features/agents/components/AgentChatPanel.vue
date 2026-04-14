@@ -47,7 +47,6 @@ const isStreaming = ref(false);
 const abortController = ref<AbortController | null>(null);
 const builderHistoryLoaded = ref(false);
 const scrollRef = useTemplateRef<HTMLDivElement>('scrollRef');
-const inputRef = useTemplateRef<InstanceType<typeof N8nInput>>('inputRef');
 
 const currentMessages = computed(() =>
 	activeTab.value === 'builder' ? builderMessages.value : messages.value,
@@ -521,6 +520,7 @@ async function streamFromEndpoint(endpoint: 'build' | 'chat', message: string) {
 
 .inlinePanel {
 	flex: 1;
+	min-height: 0;
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -590,6 +590,7 @@ async function streamFromEndpoint(endpoint: 'build' | 'chat', message: string) {
 /* Messages area — matches ChatHub layout */
 .messages {
 	flex: 1;
+	min-height: 0;
 	overflow-y: auto;
 	padding: var(--spacing--lg) var(--spacing--xl);
 	display: flex;

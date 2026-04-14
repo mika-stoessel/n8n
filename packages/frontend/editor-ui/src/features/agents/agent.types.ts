@@ -15,6 +15,15 @@ export interface CustomToolEntry {
 	descriptor: ToolDescriptor;
 }
 
+export interface AgentPublishedVersion {
+	schema: unknown | null;
+	model: string | null;
+	provider: string | null;
+	credentialId: string | null;
+	publishedAt: string;
+	publishedById: string | null;
+}
+
 export type Agent = {
 	id: string;
 	name: string;
@@ -26,5 +35,8 @@ export type Agent = {
 	isCompiled: boolean;
 	createdAt: string;
 	updatedAt: string;
+	versionId: string | null;
+	activeVersionId: string | null;
 	tools: Record<string, CustomToolEntry>;
+	publishedVersion: AgentPublishedVersion | null;
 };

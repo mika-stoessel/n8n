@@ -15,9 +15,11 @@ import {
 	UserRepository,
 	WorkflowRepository,
 } from '@n8n/db';
+import { v4 as uuid } from 'uuid';
 import { Container, Service } from '@n8n/di';
 import { In } from '@n8n/typeorm';
 import { OperationalError, UserError } from 'n8n-workflow';
+
 import { ActiveExecutions } from '@/active-executions';
 import { resolveBuiltinNodeDefinitionDirs } from '@/modules/instance-ai/node-definition-resolver';
 import { CredentialsService } from '@/credentials/credentials.service';
@@ -46,6 +48,8 @@ import {
 import { N8NCheckpointStorage } from './integrations/n8n-checkpoint-storage';
 import { N8nMemory } from './integrations/n8n-memory';
 import { AgentRepository } from './repositories/agent.repository';
+import { AgentPublishedVersion } from './entities/agent-published-version.entity';
+import { AgentPublishedVersionRepository } from './repositories/agent-published-version.repository';
 
 export interface ExecuteAgentData {
 	response: string;
@@ -96,6 +100,7 @@ export class AgentsService {
 		private readonly secureRuntime: AgentSecureRuntime,
 		private readonly ephemeralNodeExecutor: EphemeralNodeExecutor,
 		private readonly n8nMemory: N8nMemory,
+		private readonly agentPublishedVersionRepository: AgentPublishedVersionRepository,
 	) {}
 
 	async create(projectId: string, name: string): Promise<Agent> {
@@ -110,6 +115,7 @@ export class AgentsService {
 			name,
 			projectId,
 			schema: defaultConfig,
+			versionId: uuid(),
 		});
 
 		const saved = await this.agentRepository.save(agent);
@@ -172,6 +178,46 @@ export class AgentsService {
 			where: { projectId: In(projectIds) },
 			order: { updatedAt: 'DESC' },
 		});
+	}
+
+	async publishAgent(agentId: string, projectId: string, userId: string): Promise<Agent> {
+		const agent = await this.agentRepository.findByIdAndProjectId(agentId, projectId);
+		if (!agent) {
+			throw new NotFoundError(`Agent "${agentId}" not found`);
+		}
+
+		agent.publishedVersion = await this.agentPublishedVersionRepository.savePublishedVersion({
+			agentId: agent.id,
+			schema: agent.schema,
+			model: agent.model,
+			provider: agent.provider,
+			credentialId: agent.credentialId,
+			publishedById: userId,
+		});
+
+		// Stamp the current versionId as published — frontend compares these to detect changes.
+		agent.activeVersionId = agent.versionId;
+		await this.agentRepository.save(agent);
+
+		this.logger.debug('Published SDK agent', { agentId, projectId, userId });
+
+		return agent;
+	}
+
+	async unpublishAgent(agentId: string, projectId: string): Promise<Agent> {
+		const agent = await this.agentRepository.findByIdAndProjectId(agentId, projectId);
+		if (!agent) {
+			throw new NotFoundError(`Agent "${agentId}" not found`);
+		}
+
+		await this.agentPublishedVersionRepository.deleteByAgentId(agentId);
+
+		agent.publishedVersion = null;
+		agent.activeVersionId = null;
+		await this.agentRepository.save(agent);
+
+		this.logger.debug('Unpublished SDK agent', { agentId, projectId });
+		return agent;
 	}
 
 	async delete(agentId: string, projectId: string): Promise<boolean> {
@@ -557,7 +603,7 @@ export class AgentsService {
 		agentId: string,
 		projectId: string,
 		config: unknown,
-	): Promise<{ config: AgentJsonConfig; updatedAt: string }> {
+	): Promise<{ config: AgentJsonConfig; updatedAt: string; versionId: string | null }> {
 		const entity = await this.agentRepository.findByIdAndProjectId(agentId, projectId);
 		if (!entity) throw new NotFoundError('Agent not found');
 
@@ -569,6 +615,8 @@ export class AgentsService {
 		entity.schema = result.config;
 		entity.name = result.config.name;
 		entity.description = result.config.description ?? null;
+		// Bump versionId so frontend can detect unpublished changes via versionId !== activeVersionId.
+		entity.versionId = uuid();
 
 		// Remove tool entries that are no longer referenced in the config
 		const referencedIds = new Set(
@@ -591,7 +639,11 @@ export class AgentsService {
 		const saved = await this.agentRepository.save(entity);
 		this.logger.debug('Updated agent JSON config', { agentId, projectId });
 
-		return { config: result.config, updatedAt: saved.updatedAt.toISOString() };
+		return {
+			config: result.config,
+			updatedAt: saved.updatedAt.toISOString(),
+			versionId: saved.versionId,
+		};
 	}
 
 	/**
